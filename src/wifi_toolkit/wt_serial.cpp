@@ -1,0 +1,165 @@
+// Serial commands of the WiFi Toolkit.
+//
+// They run on the console task, exactly like capture_handshake: while wtfind
+// runs the command parser is busy, so the stop word is read from the raw line
+// here instead of arriving as a command.
+
+#include "wt_serial.h"
+#include "wt_finder.h"
+#include "wifi_toolkit.h"
+
+#include <WiFi.h>
+#include <globals.h>
+
+#include "core/display.h"
+
+static bool wtParseMac(const String &text, uint8_t out[6]) {
+    String normalized = text;
+    normalized.replace("-", ":");
+    unsigned int parts[6];
+    if (sscanf(normalized.c_str(), "%x:%x:%x:%x:%x:%x", &parts[0], &parts[1], &parts[2], &parts[3], &parts[4],
+               &parts[5]) != 6) {
+        return false;
+    }
+    for (int i = 0; i < 6; i++) out[i] = (uint8_t)parts[i];
+    return true;
+}
+
+static void wtDrawHostFinder(const uint8_t *mac, int rssi, bool fresh, int &lastDrawn) {
+    if (lastDrawn == 0) {
+        drawMainBorderWithTitle("Host Finder");
+        tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
+        tft.setTextSize(FP);
+        tft.setCursor(6, 36);
+        tft.print(mac ? wtMacText(mac) : String("searching..."));
+        tft.setCursor(6, tftHeight - 14);
+        tft.print("Serial: brkfind to stop");
+        lastDrawn = -1;
+    }
+    int shown = fresh ? rssi : -127;
+    if (shown == lastDrawn) return;
+    lastDrawn = shown;
+    tft.setTextSize(3);
+    tft.fillRect(0, 54, tftWidth, 32, bruceConfig.bgColor);
+    tft.setTextColor(fresh ? (rssi >= -70 ? TFT_GREEN : TFT_YELLOW) : bruceConfig.priColor,
+                     bruceConfig.bgColor);
+    tft.drawCentreString(fresh ? String(rssi) + "dBm" : String("--"), tftWidth / 2, 54, 1);
+}
+
+static uint32_t wtFindCallback(cmd *c) {
+    Command cmd(c);
+    String macText = cmd.getArgument("mac").getValue();
+    int channel = cmd.getArgument("channel").getValue().toInt();
+
+    uint8_t mac[6];
+    if (!wtParseMac(macText, mac)) {
+        Serial.println("WT_ERR bad mac");
+        return 0;
+    }
+    if (channel < 1 || channel > 14) {
+        Serial.println("WT_ERR channel must be 1..14");
+        return 0;
+    }
+    if (!wtListenStart((uint8_t)channel)) {
+        Serial.println("WT_ERR cannot start listener");
+        return 0;
+    }
+
+    Serial.printf("WT_FIND mac=%s channel=%d\n", wtMacText(mac).c_str(), channel);
+
+    char stopWord[8] = {0};
+    size_t stopLen = 0;
+    bool stop = false;
+    unsigned long lastPrint = 0;
+    int lastDrawn = 0;
+
+    while (!stop) {
+        while (Serial.available()) {
+            char ch = (char)Serial.read();
+            if (ch == '\n' || ch == '\r') {
+                if (stopLen == 7 && memcmp(stopWord, "brkfind", 7) == 0) stop = true;
+                stopLen = 0;
+            } else if (stopLen < sizeof(stopWord)) {
+                stopWord[stopLen++] = ch;
+            }
+        }
+
+        int rssi = 0;
+        bool fresh = wtRssiOf(mac, rssi);
+        if (millis() - lastPrint >= 200) {
+            Serial.printf("WT_RSSI %d\n", fresh ? rssi : -127);
+            lastPrint = millis();
+        }
+        wtDrawHostFinder(mac, rssi, fresh, lastDrawn);
+        delay(5);
+    }
+
+    wtListenStop();
+    Serial.println("WT_DONE");
+    return 1;
+}
+
+static uint32_t wtDevicesCallback(cmd *c) {
+    Command cmd(c);
+    int channel = cmd.getArgument("channel").getValue().toInt();
+    int seconds = cmd.getArgument("secs").getValue().toInt();
+    if (channel < 1 || channel > 14) {
+        Serial.println("WT_ERR channel must be 1..14");
+        return 0;
+    }
+    if (seconds < 3) seconds = 3;
+    if (seconds > 60) seconds = 60;
+
+    if (!wtListenStart((uint8_t)channel)) {
+        Serial.println("WT_ERR cannot start listener");
+        return 0;
+    }
+
+    Serial.printf("WT_SCAN channel=%d secs=%d\n", channel, seconds);
+    unsigned long end = millis() + (unsigned long)seconds * 1000UL;
+    int lastDrawn = 0;
+    while ((long)(millis() - end) < 0) {
+        WtDevice list[WT_MAX_DEVICES];
+        int count = wtSnapshot(list, WT_MAX_DEVICES);
+        wtDrawHostFinder(count ? list[0].mac : nullptr, count ? list[0].rssi : 0, count > 0, lastDrawn);
+        delay(100);
+    }
+
+    WtDevice list[WT_MAX_DEVICES];
+    int count = wtSnapshot(list, WT_MAX_DEVICES);
+    for (int i = 0; i < count; i++) {
+        Serial.printf("WT_DEV mac=%s rssi=%d peak=%d frames=%u channel=%u\n",
+                      wtMacText(list[i].mac).c_str(), list[i].rssi, list[i].peak, list[i].frames,
+                      list[i].channel);
+    }
+    Serial.printf("WT_SCAN_END count=%d\n", count);
+    wtListenStop();
+    return 1;
+}
+
+static uint32_t wtInfoCallback(cmd *c) {
+    (void)c;
+#if defined(DEVICE_NAME)
+    Serial.printf("WT_INFO board=%s", DEVICE_NAME);
+#else
+    Serial.print("WT_INFO board=unknown");
+#endif
+    Serial.printf(" heap=%u", ESP.getFreeHeap());
+#if defined(BOARD_HAS_PSRAM)
+    Serial.printf(" psram=%u", ESP.getFreePsram());
+#endif
+    Serial.printf(" flash=%u build=%s %s\n", ESP.getFlashChipSize(), __DATE__, __TIME__);
+    return 1;
+}
+
+void createWifiToolkitCommands(SimpleCLI *cli) {
+    Command find = cli->addCommand("wtfind", wtFindCallback);
+    find.addPosArg("mac");
+    find.addPosArg("channel", "1");
+
+    Command devices = cli->addCommand("wtdevices", wtDevicesCallback);
+    devices.addPosArg("channel", "1");
+    devices.addPosArg("secs", "10");
+
+    cli->addCommand("wtinfo", wtInfoCallback);
+}

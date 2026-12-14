@@ -18,6 +18,10 @@
 #include "wire_commands.h"
 #include <globals.h>
 
+#if !defined(WIFI_TOOLKIT_DISABLED)
+#include "wifi_toolkit/wt_serial.h"
+#endif
+
 void cliErrorCallback(cmd_error *e) {
     CommandError cmdError(e); // Create wrapper object
 
@@ -49,6 +53,9 @@ void SerialCli::setup() {
 
 #ifndef LITE_VERSION
     createWireCommands(&_cli);
+#endif
+#if !defined(WIFI_TOOLKIT_DISABLED)
+    createWifiToolkitCommands(&_cli);
 #endif
 
 #ifdef USB_as_HID

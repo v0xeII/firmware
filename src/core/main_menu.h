@@ -20,6 +20,7 @@
 #include "menu_items/ScriptsMenu.h"
 #include "menu_items/WifiMenu.h"
 #include "menu_items/WireToolsMenu.h"
+#include "wifi_toolkit/wifi_toolkit.h"
 class MainMenu {
 public:
     FileMenu fileMenu;
@@ -36,6 +37,9 @@ public:
     RFMenu rfMenu;
     ScriptsMenu scriptsMenu;
     WifiMenu wifiMenu;
+#if !defined(WIFI_TOOLKIT_DISABLED)
+    WifiToolkitMenu wifiToolkitMenu;
+#endif
 #if !defined(LITE_VERSION)
     LoRaMenu loraMenu;
     EthernetMenu ethernetMenu;

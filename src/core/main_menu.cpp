@@ -30,6 +30,9 @@ MainMenu::MainMenu() {
 #if !defined(LITE_VERSION)
         &wireToolsMenu,
 #endif
+#if !defined(WIFI_TOOLKIT_DISABLED)
+        &wifiToolkitMenu,
+#endif
         &configMenu,
     };
 
