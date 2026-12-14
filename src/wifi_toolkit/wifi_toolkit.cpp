@@ -60,13 +60,6 @@ static const char *WT_DIR = "/wifi_toolkit";
 static const char *WT_HISTORY = "/wifi_toolkit/sessions.csv";
 static const size_t WT_HISTORY_LIMIT = 64 * 1024; // keep rewrites of flash small
 
-static String wtMacText(const uint8_t *mac) {
-    char text[18];
-    snprintf(text, sizeof(text), "%02X:%02X:%02X:%02X:%02X:%02X", mac[0], mac[1], mac[2], mac[3], mac[4],
-             mac[5]);
-    return String(text);
-}
-
 // Keeps the file bounded by rotating it once. Flash has a finite number of
 // erase cycles, so appending forever is not an option on this device.
 static void wtHistoryRotateIfNeeded() {

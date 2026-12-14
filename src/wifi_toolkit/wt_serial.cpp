@@ -144,11 +144,11 @@ static uint32_t wtInfoCallback(cmd *c) {
 #else
     Serial.print("WT_INFO board=unknown");
 #endif
-    Serial.printf(" heap=%u", ESP.getFreeHeap());
+    Serial.printf(" heap=%lu", (unsigned long)ESP.getFreeHeap());
 #if defined(BOARD_HAS_PSRAM)
-    Serial.printf(" psram=%u", ESP.getFreePsram());
+    Serial.printf(" psram=%lu", (unsigned long)ESP.getFreePsram());
 #endif
-    Serial.printf(" flash=%u build=%s %s\n", ESP.getFlashChipSize(), __DATE__, __TIME__);
+    Serial.printf(" flash=%lu build=%s %s\n", (unsigned long)ESP.getFlashChipSize(), __DATE__, __TIME__);
     return 1;
 }
 
