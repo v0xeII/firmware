@@ -52,6 +52,11 @@ void ensureWifiPlatform() {
     }
 }
 
+void wifiAllowFull24GHzBand() {
+    esp_err_t err = esp_wifi_set_country_code("RU", true);
+    if (err != ESP_OK) { Serial.printf("[WIFI] country code setup failed: %d\n", (int)err); }
+}
+
 bool _wifiConnect(const String &ssid, int encryption, int32_t channel, const uint8_t *bssid) {
     String password = bruceConfig.getWifiPassword(ssid);
     if (password == "" && encryption > 0) { password = keyboard(password, 63, "Network Password:", true); }

@@ -6,6 +6,7 @@
 
 #include "wt_serial.h"
 #include "wt_finder.h"
+#include "wt_spectrum.h"
 #include "wifi_toolkit.h"
 
 #include <WiFi.h>
@@ -177,6 +178,45 @@ static uint32_t wtInfoCallback(cmd *c) {
     return 1;
 }
 
+static uint32_t wtSpectrumCallback(cmd *c) {
+    Command cmd(c);
+    int sweeps = cmd.getArgument("sweeps").getValue().toInt();
+    if (sweeps < 1) sweeps = 12;
+    uint8_t levels[WT_SPECTRUM_WIFI_CHANNELS] = {0};
+    if (!wtSpectrumScan(levels, sweeps)) {
+        Serial.println("WT_ERR nrf24 not found");
+        return 0;
+    }
+    int busiest = wtSpectrumBusiest(levels);
+    Serial.print("WT_SPEC levels=");
+    for (int i = 0; i < WT_SPECTRUM_WIFI_CHANNELS; i++) {
+        if (i) Serial.print(',');
+        Serial.print(levels[i]);
+    }
+    Serial.printf(" busiest=%d\n", busiest);
+    return 1;
+}
+
+static uint32_t wtDeauthCallback(cmd *c) {
+    Command cmd(c);
+    int channel = cmd.getArgument("channel").getValue().toInt();
+    int secs = cmd.getArgument("secs").getValue().toInt();
+    if (channel < 1 || channel > WT_SPECTRUM_WIFI_CHANNELS) {
+        Serial.println("WT_ERR channel must be 1..13");
+        return 0;
+    }
+    if (secs < 1) secs = 10;
+    if (secs > 120) secs = 120;
+    Serial.printf("WT_DEAUTH_START channel=%d secs=%d\n", channel, secs);
+    unsigned long frames = 0;
+    if (!wtDeauthChannel((uint8_t)channel, (uint16_t)secs, frames)) {
+        Serial.println("WT_ERR deauth failed");
+        return 0;
+    }
+    Serial.printf("WT_DEAUTH channel=%d frames=%lu secs=%d\n", channel, frames, secs);
+    return 1;
+}
+
 void createWifiToolkitCommands(SimpleCLI *cli) {
     Command find = cli->addCommand("wtfind", wtFindCallback);
     find.addPosArg("mac");
@@ -185,6 +225,13 @@ void createWifiToolkitCommands(SimpleCLI *cli) {
     Command devices = cli->addCommand("wtdevices", wtDevicesCallback);
     devices.addPosArg("channel", "1");
     devices.addPosArg("secs", "10");
+
+    Command spectrum = cli->addCommand("wtspectrum", wtSpectrumCallback);
+    spectrum.addPosArg("sweeps", "12");
+
+    Command deauth = cli->addCommand("wtdeauth", wtDeauthCallback);
+    deauth.addPosArg("channel");
+    deauth.addPosArg("secs", "10");
 
     cli->addCommand("wtinfo", wtInfoCallback);
 }

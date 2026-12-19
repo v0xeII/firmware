@@ -59,6 +59,15 @@ void wifiConnectTask(void *pvParameters);
  */
 void ensureWifiPlatform();
 
+/**
+ * @brief Selects the RU regulatory domain so channels 12-13 are usable.
+ *
+ * The IDF default is the world-safe domain "01" with only channels 1-11;
+ * esp_wifi_set_channel() then rejects 12/13 and a capture aimed at such an AP
+ * silently hears nothing. Call after the Wi-Fi driver is started.
+ */
+void wifiAllowFull24GHzBand();
+
 // private
 /**
  * @brief Connects to wifiNetwork

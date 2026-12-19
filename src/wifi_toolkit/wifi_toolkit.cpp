@@ -6,6 +6,7 @@
 
 #include "wifi_toolkit.h"
 #include "wt_finder.h"
+#include "wt_spectrum.h"
 
 #include <LittleFS.h>
 #include <WiFi.h>
@@ -30,6 +31,7 @@ void WifiToolkitMenu::optionsMenu() {
     options.clear();
     options.push_back({"Dashboard", wtDashboard});
     options.push_back({"Find Device", wtDeviceFinder});
+    options.push_back({"Spectrum", wtSpectrumScreen});
     options.push_back({"History", wtHistory});
     addOptionToMainMenu();
     loopOptions(options, MENU_TYPE_SUBMENU, "WiFi Toolkit");

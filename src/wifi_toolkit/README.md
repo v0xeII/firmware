@@ -8,7 +8,7 @@
 
 `Main menu → WiFi Toolkit`
 
-Пункты: Dashboard, Find Device, History.
+Пункты: Dashboard, Find Device, Spectrum, History.
 
 ## Поиск устройства по звуку
 
@@ -22,12 +22,24 @@
 Расстояние в метрах не показывается: RSSI не калиброван и от него зависит
 слишком сильно.
 
+## Спектр 2.4 ГГц (nRF24)
+
+1. Подключить nRF24 на SPI-шину, настроенную для платы (`NRF24_Pins`).
+2. **Spectrum** — свип RPD по 80 каналам 2400–2479 МГц (шаг 1 МГц),
+   усреднение на Wi-Fi каналы 1–13, столбики 0–100%.
+3. A (Sel) — deauth-флуд на самом загруженном канале (10 с), B — выход.
+
+Это грубая оценка энергии по биту RPD, не калиброванная спектрограмма в dBm
+и не декодирование 802.11. Канал 14 (2484 МГц) вне диапазона свипа.
+
 ## Serial-команды для ПК
 
 | Команда | Что делает |
 |---|---|
 | `wtfind <mac> <channel>` | поток `WT_RSSI <dbm>` до строки `brkfind` |
 | `wtdevices <channel> <secs>` | список `WT_DEV mac=… rssi=… peak=… frames=… channel=…` |
+| `wtspectrum <sweeps>` | `WT_SPEC levels=<13 значений 0..100> busiest=<1..13 или 0>` |
+| `wtdeauth <channel> <secs>` | deauth-флуд на канале 1–13: `WT_DEAUTH channel=… frames=… secs=…` |
 | `wtinfo` | плата, свободная память, дата сборки |
 
 ## Отключение при сборке
@@ -41,6 +53,7 @@ serial-команды исчезнут, остальной Bruce не меняе
 |---|---|
 | `wifi_toolkit.cpp/.h` | пункт меню, Dashboard, История |
 | `wt_finder.cpp/.h` | приём кадров, таблица устройств, экран поиска |
+| `wt_spectrum.cpp/.h` | свип nRF24, раскладка по Wi-Fi каналам, deauth канала |
 | `wt_serial.cpp/.h` | serial-команды для Windows-приложения |
 
 ## Лицензия
