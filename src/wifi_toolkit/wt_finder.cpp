@@ -12,8 +12,10 @@
 #include <algorithm>
 #include <esp_wifi.h>
 #include <globals.h>
+#include <nvs_flash.h>
 
 #include "core/display.h"
+#include "core/wifi/wifi_common.h"
 #include "modules/others/audio.h"
 
 #define WT_STALE_MS 20000  // a device not heard for this long leaves the list
@@ -79,8 +81,33 @@ static void wtRxCallback(void *buf, wifi_promiscuous_pkt_type_t type) {
     portEXIT_CRITICAL(&s_mux);
 }
 
+// Radio bring-up copied from the stock Channel Analyzer (channel_analyzer.cpp):
+// raw esp_wifi_init with WIFI_STORAGE_RAM, tolerating an already initialised
+// driver. Going through the Arduino WiFi layer or de-initialising the driver
+// afterwards left the stick without a channel or wedged the console task.
+static void wtRadioBegin() {
+    ensureWifiPlatform();
+    nvs_flash_init();
+
+    wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+    esp_err_t err = esp_wifi_init(&cfg);
+    if (err != ESP_OK && err != ESP_ERR_WIFI_INIT_STATE)
+        Serial.printf("[wt] wifi_init: %s\n", esp_err_to_name(err));
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
+
+    err = esp_wifi_set_mode(WIFI_MODE_STA);
+    if (err != ESP_OK) Serial.printf("[wt] wifi mode: %s\n", esp_err_to_name(err));
+    err = esp_wifi_start();
+    if (err != ESP_OK && err != ESP_ERR_WIFI_INIT_STATE)
+        Serial.printf("[wt] wifi start: %s\n", esp_err_to_name(err));
+
+    // A boot-time auto-connect keeps the station busy and blocks set_channel.
+    esp_wifi_disconnect();
+}
+
 bool wtListenStart(uint8_t channel) {
-    WiFi.mode(WIFI_MODE_STA);
+    wtRadioBegin();
+
     esp_wifi_set_promiscuous(false);
     esp_wifi_set_promiscuous_rx_cb(nullptr);
 
@@ -90,11 +117,24 @@ bool wtListenStart(uint8_t channel) {
 
     wifi_promiscuous_filter_t filter = {};
     filter.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA;
-    esp_wifi_set_promiscuous_filter(&filter);
+    esp_err_t err = esp_wifi_set_promiscuous_filter(&filter);
+    if (err != ESP_OK) { Serial.printf("[wt] promisc filter: %s\n", esp_err_to_name(err)); }
     esp_wifi_set_promiscuous_rx_cb(wtRxCallback);
 
-    if (esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE) != ESP_OK) return false;
-    if (esp_wifi_set_promiscuous(true) != ESP_OK) return false;
+    // Promiscuous mode first: stock modules switch it on before the channel.
+    err = esp_wifi_set_promiscuous(true);
+    if (err != ESP_OK) {
+        Serial.printf("[wt] promisc on: %s\n", esp_err_to_name(err));
+        esp_wifi_set_promiscuous_rx_cb(nullptr);
+        return false;
+    }
+    err = esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
+    if (err != ESP_OK) {
+        Serial.printf("[wt] set_channel %u: %s\n", channel, esp_err_to_name(err));
+        esp_wifi_set_promiscuous(false);
+        esp_wifi_set_promiscuous_rx_cb(nullptr);
+        return false;
+    }
     s_listening = true;
     return true;
 }
@@ -103,7 +143,7 @@ void wtListenStop() {
     s_listening = false;
     esp_wifi_set_promiscuous(false);
     esp_wifi_set_promiscuous_rx_cb(nullptr);
-    WiFi.mode(WIFI_OFF);
+    esp_wifi_stop();
 }
 
 // One consistent copy of the table for the UI, without stale entries. Stale
@@ -266,16 +306,33 @@ static void wtTrackDevice(const uint8_t *mac) {
     (void)haveShown;
 }
 
+#define WT_SCAN_MAX 24
+static wifi_ap_record_t s_scan[WT_SCAN_MAX];
+
+// Network listing through the same raw driver the listener uses: mixing in the
+// Arduino WiFi layer after a raw session initialised the driver makes its
+// mode() fail with ESP_ERR_WIFI_INIT_STATE.
+static int wtScanNetworks() {
+    wifi_scan_config_t scan = {};
+    scan.show_hidden = true;
+    if (esp_wifi_scan_start(&scan, true) != ESP_OK) return 0;
+    uint16_t count = 0;
+    esp_wifi_scan_get_ap_num(&count);
+    if (count > WT_SCAN_MAX) count = WT_SCAN_MAX;
+    if (esp_wifi_scan_get_ap_records(&count, s_scan) != ESP_OK) count = 0;
+    esp_wifi_clear_ap_list();
+    return (int)count;
+}
+
 void wtDeviceFinder() {
     drawMainBorderWithTitle("Wi-Fi networks");
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
     padprintln("");
     padprintln("Scanning...");
-    WiFi.mode(WIFI_MODE_STA);
-    int found = WiFi.scanNetworks();
+    wtRadioBegin();
+    int found = wtScanNetworks();
 
     if (found <= 0) {
-        WiFi.mode(WIFI_OFF);
         displayInfo("No networks found", true);
         return;
     }
@@ -283,21 +340,16 @@ void wtDeviceFinder() {
     std::vector<Option> nets;
     int picked = -1;
     for (int i = 0; i < found; i++) {
-        String ssid = WiFi.SSID(i);
+        String ssid = String((const char *)s_scan[i].ssid);
         if (ssid.isEmpty()) ssid = "<hidden>";
-        String label = ssid + " ch" + String(WiFi.channel(i)) + " " + String(WiFi.RSSI(i)) + "dBm";
+        String label = ssid + " ch" + String(s_scan[i].primary) + " " + String(s_scan[i].rssi) + "dBm";
         nets.emplace_back(label, [i, &picked]() { picked = i; });
     }
     nets.emplace_back("Back", []() {});
     loopOptions(nets, MENU_TYPE_REGULAR, "Pick network");
 
-    if (picked < 0) {
-        WiFi.scanDelete();
-        WiFi.mode(WIFI_OFF);
-        return;
-    }
-    uint8_t channel = WiFi.channel(picked);
-    WiFi.scanDelete();
+    if (picked < 0) return;
+    uint8_t channel = s_scan[picked].primary;
 
     if (!wtListenStart(channel)) {
         displayError("Cannot start Wi-Fi listen", true);
