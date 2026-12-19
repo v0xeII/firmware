@@ -12,6 +12,7 @@
 #include <globals.h>
 
 #include "core/display.h"
+#include "modules/others/audio.h"
 
 static bool wtParseMac(const String &text, uint8_t out[6]) {
     String normalized = text;
@@ -67,25 +68,49 @@ static uint32_t wtFindCallback(cmd *c) {
 
     Serial.printf("WT_FIND mac=%s channel=%d\n", wtMacText(mac).c_str(), channel);
 
-    char stopWord[8] = {0};
-    size_t stopLen = 0;
+    char line[24] = {0};
+    size_t lineLen = 0;
     bool stop = false;
+    bool beep = true;
     unsigned long lastPrint = 0;
+    unsigned long lastBeep = 0;
     int lastDrawn = 0;
 
     while (!stop) {
         while (Serial.available()) {
             char ch = (char)Serial.read();
             if (ch == '\n' || ch == '\r') {
-                if (stopLen == 7 && memcmp(stopWord, "brkfind", 7) == 0) stop = true;
-                stopLen = 0;
-            } else if (stopLen < sizeof(stopWord)) {
-                stopWord[stopLen++] = ch;
+                if (lineLen > 0) {
+                    line[lineLen] = '\0';
+                    if (strcmp(line, "brkfind") == 0) {
+                        stop = true;
+                    } else if (strcmp(line, "wtbeep 0") == 0) {
+                        beep = false;
+                        Serial.println("WT_BEEP 0");
+                    } else if (strcmp(line, "wtbeep 1") == 0) {
+                        beep = true;
+                        Serial.println("WT_BEEP 1");
+                    }
+                    lineLen = 0;
+                }
+            } else if (lineLen < sizeof(line) - 1) {
+                line[lineLen++] = ch;
             }
         }
 
         int rssi = 0;
         bool fresh = wtRssiOf(mac, rssi);
+        // Same hot/cold mapping as the on-device finder: near is fast and
+        // high, far is slow and low. The host can silence it with wtbeep 0.
+        if (fresh && beep) {
+            int prox = map(constrain(rssi, -95, -35), -95, -35, 0, 100);
+            unsigned long interval = map(prox, 0, 100, 1200, 80);
+            unsigned int freq = map(prox, 0, 100, 300, 2000);
+            if (lastBeep == 0 || millis() - lastBeep >= interval) {
+                _tone(freq, 30);
+                lastBeep = millis();
+            }
+        }
         if (millis() - lastPrint >= 200) {
             Serial.printf("WT_RSSI %d\n", fresh ? rssi : -127);
             lastPrint = millis();
