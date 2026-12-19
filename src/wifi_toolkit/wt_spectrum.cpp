@@ -25,8 +25,7 @@
 #define WT_MAX_SWEEPS 40
 
 // Defined in modules/wifi/wifi_atks.cpp; upstream has no header declaration.
-bool wifi_atk_setWifi();
-bool wifi_atk_unsetWifi();
+void wifi_complete_cleanup(bool wait);
 
 // RPD bin i is the 1 MHz carrier at 2400+i MHz.
 static bool wtSpectrumBins(uint8_t bins[WT_NRF_BINS], int sweeps) {
@@ -111,7 +110,17 @@ bool wtDeauthChannel(uint8_t channel, uint16_t seconds, unsigned long &outFrames
     if (seconds > 120) seconds = 120;
 
     cleanlyStopWebUiForWiFiFeature();
-    if (!wifi_atk_setWifi()) return false;
+    // Same bring-up as capture_handshake: a clean driver in APSTA mode with
+    // the RU domain and no softAP. Starting a softAP here was what made the
+    // command bail out before any frame went out.
+    wifi_complete_cleanup(true);
+    if (!WiFi.mode(WIFI_MODE_APSTA)) {
+        Serial.println("[wt] deauth: WiFi APSTA mode failed");
+        return false;
+    }
+    vTaskDelay(pdMS_TO_TICKS(100));
+    wifiAllowFull24GHzBand();
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);
 
     // Collect real BSSIDs on the target channel: deauth frames that claim to
     // come from an actual access point are what makes associated clients
@@ -128,10 +137,12 @@ bool wtDeauthChannel(uint8_t channel, uint16_t seconds, unsigned long &outFrames
         targetCount++;
     }
     WiFi.scanDelete();
+    Serial.printf("[wt] deauth ch%u: scan nets=%d targets=%d\n", channel, nets, targetCount);
 
     esp_err_t err = esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
     if (err != ESP_OK) {
-        wifi_atk_unsetWifi();
+        Serial.printf("[wt] deauth: set_channel(%u): %s\n", channel, esp_err_to_name(err));
+        wifi_complete_cleanup(true);
         return false;
     }
     vTaskDelay(pdMS_TO_TICKS(20));
@@ -151,7 +162,7 @@ bool wtDeauthChannel(uint8_t channel, uint16_t seconds, unsigned long &outFrames
         vTaskDelay(pdMS_TO_TICKS(2));
     }
 
-    wifi_atk_unsetWifi();
+    wifi_complete_cleanup(true);
     return true;
 }
 
