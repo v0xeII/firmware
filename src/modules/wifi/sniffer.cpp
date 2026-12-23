@@ -696,15 +696,24 @@ static FrameInfo analyzeFrame(wifi_promiscuous_pkt_t *pkt) {
 
     // A data frame names its access point and the device on the other end, and
     // WPA2 leaves the header in the clear even when the payload is encrypted.
-    // Both directions count: addr2 for a frame sent to the access point,
-    // addr1 for one sent out by it. The station-to-station case (both flags set)
-    // has neither slot holding the AP, so its two addresses are both stations --
-    // still worth counting, which is why it goes through the same set.
+    // Decode ToDS/FromDS explicitly so uplink frames (where addr3 is a remote
+    // LAN DA != BSSID) still attribute the STA to its AP, and ignore multicast.
     if (frameType == 0x02) {
-        const uint8_t *a1 = frame + 4;
-        const uint8_t *a2 = frame + 10;
-        if (memcmp(a1, apAddr, 6) != 0) { noteStationForAp(info.apKey, a1); }
-        if (memcmp(a2, apAddr, 6) != 0) { noteStationForAp(info.apKey, a2); }
+        const bool toDS = (frameControl & 0x0100) != 0;
+        const bool fromDS = (frameControl & 0x0200) != 0;
+        const uint8_t *dataAp = nullptr;
+        const uint8_t *sta = nullptr;
+        if (toDS && !fromDS) {
+            dataAp = frame + 4;  // addr1 = BSSID
+            sta = frame + 10;    // addr2 = STA
+        } else if (!toDS && fromDS) {
+            dataAp = frame + 10; // addr2 = BSSID
+            sta = frame + 4;     // addr1 = STA
+        }
+        if (dataAp && sta && !(dataAp[0] & 0x01) && !(sta[0] & 0x01) &&
+            memcmp(dataAp, sta, 6) != 0) {
+            noteStationForAp(macToKey(dataAp), sta);
+        }
     }
 
     return info;
@@ -730,29 +739,80 @@ static void copyMac(uint8_t *dest, const uint8_t *src) { memcpy(dest, src, 6); }
 // A lower bound, not a census. A device that is associated and idle -- power
 // save, no traffic since the capture began -- may not appear until it has
 // something to send. It counts devices we heard, never devices that exist.
-static std::map<uint64_t, std::set<uint64_t>> apStations;
-// Bounded so a busy channel cannot grow this without limit on a 96 KB heap.
+// Fixed-size static table: noteStationForAp() runs in the Wi-Fi RX callback
+// inside portENTER_CRITICAL, so dynamic containers (std::map/std::set) must
+// never be allocated here.
+static constexpr size_t MAX_TRACKED_APS = 32;
 static constexpr size_t MAX_STATIONS_PER_AP = 24;
+struct ApStationBucket {
+    uint64_t apKey;
+    uint64_t stations[MAX_STATIONS_PER_AP];
+    uint8_t count;
+    bool used;
+};
+static ApStationBucket apStations[MAX_TRACKED_APS];
 static portMUX_TYPE apStationsMux = portMUX_INITIALIZER_UNLOCKED;
 
 void noteStationForAp(uint64_t apKey, const uint8_t *mac) {
+    if (!mac || (mac[0] & 0x01)) { return; } // ignore null / multicast / broadcast
+    const uint64_t staKey = macToKey(mac);
+    if (staKey == 0 || staKey == apKey) { return; }
+
     portENTER_CRITICAL(&apStationsMux);
-    auto &stations = apStations[apKey];
-    if (stations.size() < MAX_STATIONS_PER_AP) { stations.insert(macToKey(mac)); }
+    int slot = -1;
+    int freeSlot = -1;
+    for (size_t i = 0; i < MAX_TRACKED_APS; ++i) {
+        if (apStations[i].used && apStations[i].apKey == apKey) {
+            slot = (int)i;
+            break;
+        }
+        if (!apStations[i].used && freeSlot < 0) { freeSlot = (int)i; }
+    }
+    if (slot < 0 && freeSlot >= 0) {
+        slot = freeSlot;
+        apStations[slot].apKey = apKey;
+        apStations[slot].count = 0;
+        apStations[slot].used = true;
+    }
+    if (slot >= 0) {
+        ApStationBucket &bucket = apStations[slot];
+        bool seen = false;
+        for (uint8_t i = 0; i < bucket.count; ++i) {
+            if (bucket.stations[i] == staKey) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen && bucket.count < MAX_STATIONS_PER_AP) {
+            bucket.stations[bucket.count++] = staKey;
+        }
+    }
     portEXIT_CRITICAL(&apStationsMux);
 }
 
 uint8_t stationCountForAp(uint64_t apKey) {
+    uint8_t count = 0;
     portENTER_CRITICAL(&apStationsMux);
-    auto it = apStations.find(apKey);
-    uint8_t count = it == apStations.end() ? 0 : (uint8_t)it->second.size();
+    for (size_t i = 0; i < MAX_TRACKED_APS; ++i) {
+        if (apStations[i].used && apStations[i].apKey == apKey) {
+            count = apStations[i].count;
+            break;
+        }
+    }
     portEXIT_CRITICAL(&apStationsMux);
     return count;
 }
 
 void resetStationsForAp(uint64_t apKey) {
     portENTER_CRITICAL(&apStationsMux);
-    apStations.erase(apKey);
+    for (size_t i = 0; i < MAX_TRACKED_APS; ++i) {
+        if (apStations[i].used && apStations[i].apKey == apKey) {
+            apStations[i].used = false;
+            apStations[i].count = 0;
+            apStations[i].apKey = 0;
+            break;
+        }
+    }
     portEXIT_CRITICAL(&apStationsMux);
 }
 

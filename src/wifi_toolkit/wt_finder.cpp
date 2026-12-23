@@ -103,6 +103,8 @@ static void wtRadioBegin() {
 
     // A boot-time auto-connect keeps the station busy and blocks set_channel.
     esp_wifi_disconnect();
+    // Allow channels 12-13 (RU domain) so wtfind/wtdevices work across the full 2.4 GHz band.
+    wifiAllowFull24GHzBand();
 }
 
 bool wtListenStart(uint8_t channel) {

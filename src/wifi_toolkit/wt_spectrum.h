@@ -26,6 +26,10 @@ int wtSpectrumBusiest(const uint8_t levels[WT_SPECTRUM_WIFI_CHANNELS]);
 // brought up on that channel.
 bool wtDeauthChannel(uint8_t channel, uint16_t seconds, unsigned long &outFrames);
 
+// Targeted broadcast deauthentication for one specific access point BSSID
+// on a 2.4 GHz channel (1..13) for `seconds`.
+bool wtDeauthTarget(const uint8_t bssid[6], uint8_t channel, uint16_t seconds, unsigned long &outFrames);
+
 // On-device bars, re-scanning as it goes. Sel deauths the busiest channel,
 // Esc leaves.
 void wtSpectrumScreen();
