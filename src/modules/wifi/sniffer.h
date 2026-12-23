@@ -11,6 +11,7 @@ struct HandshakeTracker {
     bool msg2 = false;
     bool msg3 = false;
     bool msg4 = false;
+    bool pmkid = false;
 };
 
 extern HandshakeTracker hsTracker;
@@ -65,10 +66,12 @@ void sniffer_reset_handshake_cache();
 // start counting afresh. A lower bound on the devices on the network: those
 // that said something since counting began.
 uint8_t stationCountForAp(uint64_t apKey);
+size_t copyStationsForAp(uint64_t apKey, uint8_t outMacs[][6], size_t maxCount);
 void noteStationForAp(uint64_t apKey, const uint8_t *mac);
 void resetStationsForAp(uint64_t apKey);
 void markHandshakeReady(uint64_t key);
 bool sniffer_is_handshake_ready(uint64_t bssidKey);
+size_t sniffer_copy_target_beacon(uint8_t *out, size_t maxLen);
 
 extern std::set<BeaconList> registeredBeacons;
 extern std::set<String> SavedHS;

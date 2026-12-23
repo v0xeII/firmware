@@ -56,7 +56,7 @@ void Amiibo::displayBanner(AppMode mode) {
         default: padprintln(""); break;
     }
 
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     padprintln("");
 }
 

@@ -306,8 +306,10 @@ bool initializeDeauthMode(int channel, WiFiState &savedState) {
     if (!apStarted) {
         WiFi.disconnect(true);
         delay(100);
+#ifndef CONFIG_IDF_TARGET_ESP32P4
         WiFi.mode(WIFI_OFF);
         delay(100);
+#endif
         WiFi.mode(WIFI_AP);
         delay(100);
         apStarted = WiFi.softAP(currentSsid.c_str(), emptyString, channel, 0, 1, false);
@@ -433,7 +435,7 @@ void stationDeauth(Host host, const uint8_t *apBssidIn) {
     buildOptimizedDeauthFrame(disassoc_sta_to_ap, apBSSID, targetMAC, apBSSID, 0x07, true);
 
     drawMainBorderWithTitle("Station Deauth");
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     padprintln("Target: " + host.mac);
     padprintln("AP: " + macToString(apBSSID));
     String bandStr = (band == 1) ? "5GHz" : (band == 2) ? "6GHz" : "2.4GHz";
@@ -710,7 +712,7 @@ void runDeauthAll(uint8_t *targetMAC, int channel) {
     }
 
     drawMainBorderWithTitle("Deauth All");
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     padprintln("Deauthing all clients...");
     String bandStr = (band == 1) ? "5GHz" : (band == 2) ? "6GHz" : "2.4GHz";
     padprintln("Channel: " + String(channel) + " (" + bandStr + ")");
@@ -905,7 +907,7 @@ void runDeauthTargetList(const std::vector<Host> &targets, uint8_t *targetMAC, i
     }
 
     drawMainBorderWithTitle("Deauth List");
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     padprintln("Deauthing " + String(targets.size()) + " targets...");
     String bandStr = (band == 1) ? "5GHz" : (band == 2) ? "6GHz" : "2.4GHz";
     padprintln("Channel: " + String(channel) + " (" + bandStr + ")");
@@ -1083,7 +1085,7 @@ void scanClientsOnAP(uint8_t *targetMAC, int channel) {
     bool wasConnected = savedState.was_connected;
 
     drawMainBorderWithTitle("Scanning Clients");
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     padprintln("Scanning for clients on CH " + String(channel));
     padprintln("");
     padprintln("Press BACK to stop");

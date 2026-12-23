@@ -129,7 +129,7 @@ void RFID125::set_state(RFID125_State state) {
 
 void RFID125::cls() {
     drawMainBorder();
-    tft.setCursor(10, 28);
+    tft.setCursor(BORDER_PAD_X, BORDER_PAD_Y);
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
 }
 
@@ -137,7 +137,7 @@ void RFID125::display_banner() {
     cls();
     tft.setTextSize(FM);
     padprintln("RFID 125kHz");
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
 
     switch (_current_state) {
         case READ_MODE:
@@ -170,7 +170,7 @@ void RFID125::display_banner() {
             break;
     }
 
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     padprintln("");
     padprintln("Press [OK] to change mode.");
     padprintln("");

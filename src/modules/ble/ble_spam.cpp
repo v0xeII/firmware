@@ -29,6 +29,7 @@
  */
 
 #include "ble_spam.h"
+#include "ble_p4_compat.h"
 #include "core/display.h"
 #include "core/mykeyboard.h"
 #include "core/radio_mem.h"
@@ -499,6 +500,13 @@ void ibeacon(const char *DeviceName, const char *BEACON_UUID, int ManufacturerId
     generateRandomMac(macAddr);
     esp_iface_mac_addr_set(macAddr, ESP_MAC_BT);
 
+    // Same DMA-memory guard as bleSpamInitAdvertiser: a half-initialized
+    // controller crashes on the first advertisement call
+    if (!radioHasMemForBle()) {
+        displayError("Low RAM: free WiFi/SD first", true);
+        return;
+    }
+
     // FIX: Always init - if already init'd, it's a no-op
     // This handles the case where another module deinit'd the stack
     BLEDevice::init(DeviceName);
@@ -897,10 +905,10 @@ static BleSpamListMetrics bleSpamGetListMetrics(int footerLines) {
     metrics.list_x = 10;
     metrics.list_y = BORDER_PAD_Y + FM * LH + 4;
     metrics.list_w = tftWidth - 20;
-    int footer_h = footerLines * (BRUCE_FP * LH + 4);
+    int footer_h = footerLines * (FP * LH + 4);
     metrics.footer_y = tftHeight - footer_h - 10;
     metrics.list_h = metrics.footer_y - metrics.list_y - 2;
-    metrics.row_h = max(12, BRUCE_FP * LH + 4);
+    metrics.row_h = max(12, FP * LH + 4);
     metrics.visible_rows = max(1, metrics.list_h / metrics.row_h);
     return metrics;
 }
@@ -920,7 +928,7 @@ static String bleSpamTruncateText(const String &text, int maxWidth) {
 }
 
 static String bleSpamMakeTitle(const String &title) {
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     int maxWidth = tftWidth - 2 * BORDER_PAD_X;
     return bleSpamTruncateText(title, maxWidth);
 }
@@ -940,7 +948,7 @@ static void bleSpamRenderList(
 ) {
     if (fullRedraw) drawMainBorderWithTitle(bleSpamMakeTitle(title));
 
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     tft.fillRect(metrics.list_x, metrics.list_y, metrics.list_w, metrics.list_h, bruceConfig.bgColor);
 
     for (int row = 0; row < metrics.visible_rows; row++) {
@@ -964,7 +972,7 @@ static void bleSpamRenderList(
 
     if (footer != nullptr) {
         tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
-        tft.fillRect(8, metrics.footer_y, tftWidth - 16, BRUCE_FP * LH, bruceConfig.bgColor);
+        tft.fillRect(8, metrics.footer_y, tftWidth - 16, FP * LH, bruceConfig.bgColor);
         tft.drawCentreString(footer, tftWidth / 2, metrics.footer_y + 2, 1);
     }
 }
@@ -1535,9 +1543,17 @@ bleSpamSelectAdvertisement(BleSpamRunState &state, BleSpamAttackType attackType,
 // BLE Spam Advertiser Functions - FIXED: Always init/deinit
 // ============================================================================
 
-static void bleSpamInitAdvertiser(
+static bool bleSpamInitAdvertiser(
     BleSpamRunState &state, const BleSpamConfig &config, const uint8_t *mac, bool resetStats
 ) {
+    // BLE controller init mallocs a big contiguous DMA block; on low-memory
+    // boards (e.g. after Wi-Fi/SD churn) it fails half-initialized and the
+    // first advertisement call crashes. Same guard as BLE_Suite/ble_common.
+    if (!radioHasMemForBle()) {
+        displayError("Low RAM: free WiFi/SD first", true);
+        return false;
+    }
+
     if (mac) {
         bleSpamSetMac(mac);
         state.mac_initialized = true;
@@ -1569,6 +1585,7 @@ static void bleSpamInitAdvertiser(
     uint32_t now = millis();
     if (resetStats) state.next_send_ms = now;
     else if (state.next_send_ms < now) state.next_send_ms = now;
+    return true;
 }
 
 static void bleSpamDeinitAdvertiser() {
@@ -1693,7 +1710,7 @@ static String bleSpamFormatMs(uint32_t ms) { return String(ms) + " ms"; }
 static void bleSpamRenderConfigRows(
     const BleSpamConfig &config, int cursor, const BleSpamEditState &editState, int startY, int rowH
 ) {
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
 
     struct RowInfo {
         const char *label;
@@ -1739,10 +1756,10 @@ bleSpamConfigScreen(const BleSpamSelection &selection, BleSpamConfig &config, bo
 
         if (redrawRows) {
             int rowStart = BORDER_PAD_Y + FM * LH + 10;
-            int footerH = BRUCE_FP * LH + 4;
+            int footerH = FP * LH + 4;
             int footerY = tftHeight - footerH - 8;
             int available = footerY - rowStart - 4;
-            int rowH = max(1, min(BRUCE_FP * LH + 4, available / 5));
+            int rowH = max(1, min(FP * LH + 4, available / 5));
             int startRowY = rowStart + rowH * 4;
 
             bleSpamRenderConfigRows(config, cursor, editState, rowStart, rowH);
@@ -1850,11 +1867,11 @@ static void bleSpamRenderRunningScreen(
         drawMainBorderWithTitle(bleSpamMakeTitle(title));
 
         statsY = BORDER_PAD_Y + FM * LH + 8;
-        int footerH = BRUCE_FP * LH + 4;
+        int footerH = FP * LH + 4;
         int footerY = tftHeight - footerH - 8;
         int sepGap = 4;
         int available = footerY - statsY - sepGap - 2;
-        rowH = max(1, min(BRUCE_FP * LH + 4, available / 6));
+        rowH = max(1, min(FP * LH + 4, available / 6));
         configStartY = statsY + rowH * 2 + sepGap;
 
         tft.drawFastHLine(8, statsY + rowH * 2 - 2, tftWidth - 16, bruceConfig.priColor);
@@ -1866,7 +1883,7 @@ static void bleSpamRenderRunningScreen(
     }
 
     if (blinkDirty) {
-        tft.setTextSize(BRUCE_FP);
+        tft.setTextSize(FP);
         tft.setTextColor(TFT_MAGENTA, bruceConfig.bgColor);
         int starX = tftWidth - 18;
         int starY = BORDER_PAD_Y + 2;
@@ -1875,7 +1892,7 @@ static void bleSpamRenderRunningScreen(
     }
 
     if (statsDirty) {
-        tft.setTextSize(BRUCE_FP);
+        tft.setTextSize(FP);
         tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
 
         tft.fillRect(10, statsY, tftWidth - 20, rowH * 2, bruceConfig.bgColor);
@@ -1908,21 +1925,21 @@ static bool bleSpamStoppedPrompt(const BleSpamSelection &selection, uint32_t sen
                     String(bleSpamGetDeviceName(selection.attack_type, selection.device_index)) + " STOPPED";
                 drawMainBorderWithTitle(bleSpamMakeTitle(title));
 
-                tft.setTextSize(BRUCE_FP);
+                tft.setTextSize(FP);
                 char buf[32];
                 snprintf(buf, sizeof(buf), "Sent: %06lu  Pkt/s: 0.0", (unsigned long)sentCount);
                 int statsY = BORDER_PAD_Y + FM * LH + 8;
-                tft.fillRect(10, statsY, tftWidth - 20, BRUCE_FP * LH + 6, bruceConfig.bgColor);
+                tft.fillRect(10, statsY, tftWidth - 20, FP * LH + 6, bruceConfig.bgColor);
                 tft.drawString(buf, 12, statsY + 2, 1);
 
                 tft.setTextColor(TFT_DARKGREY, bruceConfig.bgColor);
-                int footerY = tftHeight - BRUCE_FP * LH - 12;
-                tft.fillRect(8, footerY, tftWidth - 16, BRUCE_FP * LH + 4, bruceConfig.bgColor);
+                int footerY = tftHeight - FP * LH - 12;
+                tft.fillRect(8, footerY, tftWidth - 16, FP * LH + 4, bruceConfig.bgColor);
                 tft.drawCentreString("Click=Select  ESC=Back", tftWidth / 2, footerY + 2, 1);
                 layoutDrawn = true;
             }
 
-            int rowH = max(12, BRUCE_FP * LH + 4);
+            int rowH = max(12, FP * LH + 4);
             int listY = BORDER_PAD_Y + FM * LH + 8 + rowH * 2;
             for (int i = 0; i < optionCount; i++) {
                 int rowY = listY + i * rowH;
@@ -1959,7 +1976,9 @@ static void bleSpamRunScreen(const BleSpamSelection &selection, BleSpamConfig &c
         BleSpamRunState runState;
         uint8_t initialMac[6];
         bool haveMac = bleSpamGetNextMac(runState, config.mac_rand_mode, initialMac);
-        bleSpamInitAdvertiser(runState, config, haveMac ? initialMac : nullptr, true);
+        if (!bleSpamInitAdvertiser(runState, config, haveMac ? initialMac : nullptr, true)) {
+            return; // init failed (low RAM): back to menu, no crash
+        }
 
         BleSpamEditState editState;
         editState.editing = false;
@@ -2107,7 +2126,7 @@ static int bleSpamTwoOptionPrompt(const String &title, const char *opt0, const c
                 drawMainBorderWithTitle(bleSpamMakeTitle(title));
                 layoutDrawn = true;
             }
-            int rowH = max(12, BRUCE_FP * LH + 4);
+            int rowH = max(12, FP * LH + 4);
             int startY = BORDER_PAD_Y + FM * LH + 16;
             for (int i = 0; i < 2; i++) {
                 int rowY = startY + i * rowH;
@@ -2116,7 +2135,7 @@ static int bleSpamTwoOptionPrompt(const String &title, const char *opt0, const c
                 uint16_t fg = sel ? bruceConfig.bgColor : bruceConfig.priColor;
                 tft.fillRect(10, rowY, tftWidth - 20, rowH, bg);
                 tft.setTextColor(fg, bg);
-                tft.setTextSize(BRUCE_FP);
+                tft.setTextSize(FP);
                 tft.drawString(String(sel ? "> " : "  ") + (i == 0 ? opt0 : opt1), 14, rowY + 2, 1);
             }
             redraw = false;

@@ -283,32 +283,32 @@ void drawWebUiScreen(bool mode_ap) {
     int currentY = 55;
 
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
 
     if (mode_ap) {
         tft.setCursor(padX, currentY);
         tft.print("Net: BruceNet/brucenet");
-        currentY += LH * BRUCE_FP + 6;
+        currentY += LH * FP + 6;
     }
 
     tft.setCursor(padX, currentY);
     if (mdnsRunning) tft.print("Url: http://bruce.local");
-    currentY += LH * BRUCE_FP + 6;
+    currentY += LH * FP + 6;
 
     tft.setCursor(padX, currentY);
     tft.print("IP:  " + txt);
-    currentY += LH * BRUCE_FP + 6;
+    currentY += LH * FP + 6;
 
     tft.setCursor(padX, currentY);
     tft.print("Usr: " + String(bruceConfig.webUI.user));
-    currentY += LH * BRUCE_FP + 6;
+    currentY += LH * FP + 6;
 
     tft.setCursor(padX, currentY);
     tft.print("Pwd: " + String(bruceConfig.webUI.pwd));
 
     tft.setTextColor(TFT_RED, bruceConfig.bgColor);
-    tft.setTextSize(BRUCE_FP);
-    tft.drawCentreString("press Esc to stop", tftWidth / 2, tftHeight - 2 * LH * BRUCE_FP - 5, 1);
+    tft.setTextSize(FP);
+    tft.drawCentreString("press Esc to stop", tftWidth / 2, tftHeight - 2 * LH * FP - 5, 1);
 
 #if defined(HAS_TOUCH)
     TouchFooter();
@@ -772,7 +772,7 @@ void startWebUi(bool mode_ap) {
     }
     tft.setLogging();
     drawWebUiScreen(mode_ap);
-#ifdef HAS_SCREEN // Headless always run in the background!
+
     while (!check(EscPress)) {
         // nothing here, just to hold the screen until the server is on.
         vTaskDelay(pdMS_TO_TICKS(70));
@@ -791,5 +791,4 @@ void startWebUi(bool mode_ap) {
         vTaskDelay(pdMS_TO_TICKS(100));
         if (!keepWifiConnected) { wifiDisconnect(); }
     }
-#endif
 }

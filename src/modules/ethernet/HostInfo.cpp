@@ -96,7 +96,7 @@ void HostInfo::setup(const Host &host) {
 
     // Initialize display
     drawMainBorder();
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
 
     ScrollableTextArea area = ScrollableTextArea("HOST INFO");
 

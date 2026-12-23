@@ -83,6 +83,7 @@ uint32_t snifferCallback(cmd *c) {
 
     return true;
 }
+
 uint32_t captureHandshakeCallback(cmd *c) {
     Command cmd(c);
     Argument macArg = cmd.getArgument("mac");
@@ -103,6 +104,7 @@ uint32_t captureHandshakeCallback(cmd *c) {
     serialDevice->println("Done. Check /BrucePCAP/handshakes on the device.");
     return true;
 }
+
 uint32_t listenTCPCallback(cmd *c) {
     if (!wifiConnected) {
         Serial.println("Connect to a WiFi first.");

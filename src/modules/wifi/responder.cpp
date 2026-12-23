@@ -194,39 +194,39 @@ void updateHashUI() {
     drawMainBorderWithTitle("RESPONDER", true); // clear
 
     // 1) NTLM count
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
-    tft.setCursor(10, BORDER_PAD_Y + FM * LH);
+    tft.setCursor(BORDER_PAD_X, BORDER_PAD_Y + FM * LH);
     tft.print("NTLM: ");
-    tft.setTextSize(2);
+    tft.setTextSize(FM);
     tft.println(hashCount);
 
     // 2) User
-    tft.setTextSize(BRUCE_FP);
-    tft.setCursor(10, tft.getCursorY());
+    tft.setTextSize(FP);
+    tft.setCursor(BORDER_PAD_X, tft.getCursorY());
     tft.print("User: ");
-    tft.setTextSize(2);
+    tft.setTextSize(FM);
     tft.println(lastUser);
 
     // 3) Domain
-    tft.setTextSize(BRUCE_FP);
-    tft.setCursor(10, tft.getCursorY());
+    tft.setTextSize(FP);
+    tft.setCursor(BORDER_PAD_X, tft.getCursorY());
     tft.print("Domain: ");
-    tft.setTextSize(2);
+    tft.setTextSize(FM);
     tft.println(lastDomain);
 
     // 4) Client (hostname)
-    tft.setTextSize(BRUCE_FP);
-    tft.setCursor(10, tft.getCursorY());
+    tft.setTextSize(FP);
+    tft.setCursor(BORDER_PAD_X, tft.getCursorY());
     tft.print("Client: ");
-    tft.setTextSize(2);
+    tft.setTextSize(FM);
     tft.println(lastClient);
 
     // 5) Query (NBNS/LLMNR + name)
-    tft.setTextSize(BRUCE_FP);
-    tft.setCursor(10, tft.getCursorY());
+    tft.setTextSize(FP);
+    tft.setCursor(BORDER_PAD_X, tft.getCursorY());
     tft.print(lastQueryProtocol + ": ");
-    tft.setTextSize(2);
+    tft.setTextSize(FM);
     tft.println(lastQueryName);
 }
 
@@ -607,14 +607,14 @@ void responder() {
         if (now - lastAnim > 250) {
             //  Choix de la fonction selon le count
             if (hashCount == 0) {
-                tft.setCursor(10, BORDER_PAD_Y + FM * LH);
-                tft.setTextSize(BRUCE_FP);
+                tft.setCursor(BORDER_PAD_X, BORDER_PAD_Y + FM * LH);
+                tft.setTextSize(FP);
                 tft.println("Waiting LLMNR Interact");
             } else if (hashCount == 1) {
-                tft.setCursor(10, tftHeight - (7 + 2 * BRUCE_FP * LH));
-                tft.setTextSize(BRUCE_FP);
+                tft.setCursor(10, tftHeight - (7 + 2 * FP * LH));
+                tft.setTextSize(FP);
                 tft.println("Found Interaction!");
-                tft.setCursor(10, tftHeight - (6 + BRUCE_FP * LH));
+                tft.setCursor(10, tftHeight - (6 + FP * LH));
                 tft.println("thanks 7h30th3r0n3");
             }
             lastAnim = now;

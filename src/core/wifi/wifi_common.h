@@ -50,7 +50,7 @@ esp_err_t wifiRawTx(wifi_interface_t ifx, const void *frame, int len, uint8_t re
 /**
  * @brief tries to connect to min(found_networks, maxSearch) networks
  * using stored passwords
- * @TODO fix: rn it skips open networks due to password == "" check
+ * @note known open networks are stored with an empty password and joined without one
  */
 void wifiConnectTask(void *pvParameters);
 
@@ -59,12 +59,21 @@ void wifiConnectTask(void *pvParameters);
  */
 void ensureWifiPlatform();
 
+/**
+ * @brief Selects the RU regulatory domain so channels 12-13 are usable.
+ *
+ * The IDF default is the world-safe domain "01" with only channels 1-11;
+ * esp_wifi_set_channel() then rejects 12/13 and a capture aimed at such an AP
+ * silently hears nothing. Call after the Wi-Fi driver is started.
+ */
+void wifiAllowFull24GHzBand();
+
 // private
 /**
  * @brief Connects to wifiNetwork
  */
-bool _wifiConnect(const String &ssid, int encryption);
-bool _connectToWifiNetwork(const String &ssid, const String &pwd);
+bool _wifiConnect(const String &ssid, int encryption, int32_t channel = 0, const uint8_t* bssid = nullptr);
+bool _connectToWifiNetwork(const String &ssid, const String &pwd, int32_t channel = 0, const uint8_t* bssid = nullptr);
 
 /**
  * @brief sets up wifi in AP mode

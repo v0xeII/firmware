@@ -220,7 +220,7 @@ void renderModeSettings(JammerState &state, int &curY, int ySpacing) {
  */
 void displayStats(JammerState &state, int x, int y) {
     // Set text properties for the stats display
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     tft.setCursor(tftWidth / 2, tftHeight / 2);
     tft.setTextColor(TFT_GREEN, bruceConfig.bgColor);
 
@@ -401,7 +401,7 @@ void renderJammerUI(JammerState &state) {
 
     // Calculate layout dimensions based on screen size
     int contentWidth = tftWidth - 20;
-    int yStart = 35;
+    int yStart = BORDER_PAD_Y;
     int ySpacing = 10;
     int rightColumnX = tftWidth / 2 + 10;
 
@@ -429,9 +429,9 @@ void renderJammerUI(JammerState &state) {
     }
 
     // Display current status with highlighting for selected setting
-    int curY = yStart + 20;
+    int curY = yStart + LH * FM + 4;
     tft.setCursor(10, curY);
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     tft.setTextColor((state.settingIndex == 0) ? TFT_YELLOW : bruceConfig.priColor, bruceConfig.bgColor);
     padprint("STATUS: ");
     tft.setTextColor(state.jamming_active ? TFT_RED : TFT_WHITE, bruceConfig.bgColor);
@@ -461,13 +461,13 @@ void renderJammerUI(JammerState &state) {
     // Display user instructions at the bottom of the screen
     int instructionsY = tftHeight - 20;
     tft.setCursor(10, instructionsY);
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     tft.setTextColor(TFT_BLUE, bruceConfig.bgColor);
     padprintln("[SEL] Change Set. | [NEXT/PREV] Adjust Val. ");
 
     // Display exit instruction in top-right corner
     tft.setTextColor(TFT_RED, bruceConfig.bgColor);
-    tft.setCursor(tftWidth - 70, 30);
+    tft.setCursor(tftWidth - 70, BORDER_PAD_Y);
     tft.print("[ESC] Exit");
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
 
@@ -679,7 +679,7 @@ void performEmptyJamming(JammerState &state, IRsend &irsend) {
 void cleanupJammer(IRsend &irsend) {
 
 #ifdef USE_BOOST /// ENABLE 5V OUTPUT
-    PPM.disableOTG();
+    hal_pmic_disable_otg();
 #endif
     // Ensure IR LED is turned off
     digitalWrite(bruceConfigPins.irTx, LOW);
@@ -697,7 +697,7 @@ void cleanupJammer(IRsend &irsend) {
  */
 void startIrJammer() {
 #ifdef USE_BOOST /// ENABLE 5V OUTPUT
-    PPM.enableOTG();
+    hal_pmic_enable_otg();
 #endif
     // Initialize IR transmitter with configured pin
     IRsend irsend(bruceConfigPins.irTx);

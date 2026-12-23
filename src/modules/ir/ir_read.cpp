@@ -80,7 +80,7 @@ void IrRead::setup() {
     irrecv.enableIRIn();
 
 #ifdef USE_BOOST
-    PPM.enableOTG();
+    hal_pmic_enable_otg();
 #endif
     const std::vector<std::pair<String, int>> pins = IR_RX_PINS;
     int count = 0;
@@ -148,7 +148,7 @@ void IrRead::loop() {
             button_pos = 0;
             quickloop = false;
 #ifdef USE_BOOST
-            PPM.disableOTG();
+            hal_pmic_disable_otg();
 #endif
             break;
         }
@@ -203,7 +203,7 @@ void IrRead::begin() {
 
 void IrRead::cls() {
     drawMainBorder();
-    tft.setCursor(10, 28);
+    tft.setCursor(BORDER_PAD_X, BORDER_PAD_Y);
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
 }
 
@@ -212,7 +212,7 @@ void IrRead::display_banner() {
     tft.setTextSize(FM);
     padprintln("IR Read");
 
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     padprintln("--------------");
     padprintln("Signals captured: " + String(signals_read));
     tft.println("");
@@ -297,7 +297,7 @@ void IrRead::emulate_signal() {
     }
     _emulate_mode = true;
     display_banner();
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     padprintln("Signal emulated!");
     display_btn_options();
 }

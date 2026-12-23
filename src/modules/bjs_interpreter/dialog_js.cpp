@@ -201,7 +201,7 @@ JSValue native_dialogViewText(JSContext *ctx, JSValue *this_val, int argc, JSVal
         tft.setTextSize(FM);
         tft.println(title);
         padY = tft.getCursorY();
-        tft.setTextSize(BRUCE_FP);
+        tft.setTextSize(FP);
     }
     ScrollableTextArea area = ScrollableTextArea(
         1, 10, padY, tftWidth - 2 * BORDER_PAD_X, tftHeight - BORDER_PAD_X - padY, false, true
@@ -383,9 +383,8 @@ JSValue native_dialogCreateTextViewer(JSContext *ctx, JSValue *this_val, int arg
 }
 
 JSValue native_drawStatusBar(JSContext *ctx, JSValue *this_val, int argc, JSValue *argv) {
-#if defined(HAS_SCREEN)
     drawStatusBar();
-#endif
+
     return JS_UNDEFINED;
 }
 

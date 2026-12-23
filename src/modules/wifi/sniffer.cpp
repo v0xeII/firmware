@@ -42,6 +42,7 @@
 #include <SdFat.h>
 #endif
 #include "modules/wifi/wifi_atks.h" // to use deauth frames and cmds
+#include "wifi_toolkit/wt_pmkid.h"
 
 //===== SETTINGS =====//
 #define FILENAME "raw_"
@@ -110,6 +111,18 @@ struct Eapol4WayBuffer {
 };
 std::map<uint64_t, std::map<uint64_t, Eapol4WayBuffer>> eapol4WayBuffer;
 
+// --- Pending PMKID captures (EAPOL M1 with valid PMKID KDE) ---
+// Hold M1+PMKID for a short grace window so if M2+M3 arrives we save the full
+// 4-way handshake; otherwise flush Beacon/ProbeResp + M1(PMKID) as a usable PCAP.
+constexpr uint32_t PMKID_GRACE_MS = 3000;
+struct PendingPmkid {
+    uint8_t apAddr[6] = {0};
+    EapolFrame m1;
+    char ssid[MAX_CAPTURE_SSID_LEN + 1] = {0};
+    uint32_t seenAtMs = 0;
+};
+std::map<uint64_t, PendingPmkid> pendingPmkids;
+
 // --- Raw beacon cache (per AP) ---
 // Keeps the last beacon frame seen for an AP so it can be written as the
 // FIRST record of a handshake pcap (before M1..M4). wifi_recover.cpp's
@@ -129,6 +142,9 @@ struct BeaconFrame {
     uint32_t timestamp_usec = 0;
 };
 std::map<uint64_t, BeaconFrame> beaconRawCache;
+static uint8_t targetBeaconCopy[BEACON_BUF_SIZE] = {0};
+static volatile uint16_t targetBeaconLen = 0;
+static portMUX_TYPE targetBeaconMux = portMUX_INITIALIZER_UNLOCKED;
 
 // --- New globals for beacon last-seen tracking & cleanup ---
 std::map<uint64_t, uint32_t> beaconLastSeen; // key = macToKey(mac) -> last seen millis()
@@ -175,6 +191,7 @@ static String macToHex(const uint8_t *mac);
 static String buildHandshakePath(const uint8_t *mac, const char *ssid);
 static bool handshakeFileExists(const String &path);
 static bool shouldSaveBeaconForHandshake(const uint8_t *mac);
+static bool hasCompleteHandshake(uint64_t apKey);
 static void resetHandshakeTracking();
 static bool handshakeRecordExists(const String &path);
 static void registerHandshakeRecord(const String &path);
@@ -392,6 +409,20 @@ void saveHandshake(const wifi_promiscuous_pkt_t *packet, bool beacon, FS &Fs, co
         buf.m1.len = dataLen;
         buf.m1.timestamp_sec = packet->rx_ctrl.timestamp / 1000000;
         buf.m1.timestamp_usec = packet->rx_ctrl.timestamp % 1000000;
+        if (!hasCompleteHandshake(apKey) && wtHasEapolPmkid(packet->payload, packet->rx_ctrl.sig_len)) {
+            tracker.pmkid = true;
+            if (pendingPmkids.find(apKey) == pendingPmkids.end()) {
+                PendingPmkid pending;
+                copyMac(pending.apAddr, apAddr);
+                pending.m1 = buf.m1;
+                copySsidToBuffer(sanitizedSsid, pending.ssid, sizeof(pending.ssid));
+                pending.seenAtMs = (uint32_t)millis();
+                if (!handshakeMutex || xSemaphoreTake(handshakeMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+                    pendingPmkids[apKey] = pending;
+                    if (handshakeMutex) xSemaphoreGive(handshakeMutex);
+                }
+            }
+        }
         return;
     }
 
@@ -463,6 +494,10 @@ void saveHandshake(const wifi_promiscuous_pkt_t *packet, bool beacon, FS &Fs, co
 
         f.close();
         buffers.erase(staKey);
+        if (!handshakeMutex || xSemaphoreTake(handshakeMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+            pendingPmkids.erase(apKey);
+            if (handshakeMutex) xSemaphoreGive(handshakeMutex);
+        }
 
         if (handshakeReadyBssids.find(apKey) == handshakeReadyBssids.end()) { num_HS++; }
         markHandshakeReady(apKey);
@@ -482,6 +517,93 @@ void saveHandshake(const wifi_promiscuous_pkt_t *packet, bool beacon, FS &Fs, co
 // Returns "" when the SSID is unknown, so buildHandshakePath() falls back to
 // a MAC-based (per-AP unique) filename instead of bucketing every AP with an
 // unresolved SSID into the same file.
+size_t sniffer_copy_target_beacon(uint8_t *out, size_t maxLen) {
+    if (!out || maxLen == 0) return 0;
+    size_t copied = 0;
+    portENTER_CRITICAL(&targetBeaconMux);
+    copied = targetBeaconLen;
+    if (copied > maxLen) copied = maxLen;
+    if (copied > 0) memcpy(out, targetBeaconCopy, copied);
+    portEXIT_CRITICAL(&targetBeaconMux);
+    return copied;
+}
+
+static void flushReadyPmkids() {
+    if (!activeFs || !handshakeCaptureEnabled()) return;
+    uint32_t now = (uint32_t)millis();
+    while (true) {
+        uint64_t readyKey = 0;
+        PendingPmkid readyItem;
+        bool found = false;
+
+        if (!handshakeMutex || xSemaphoreTake(handshakeMutex, pdMS_TO_TICKS(50)) == pdTRUE) {
+            for (auto it = pendingPmkids.begin(); it != pendingPmkids.end();) {
+                if (hasCompleteHandshake(it->first)) {
+                    it = pendingPmkids.erase(it);
+                    continue;
+                }
+                uint32_t elapsed = now - it->second.seenAtMs;
+                if (elapsed >= PMKID_GRACE_MS) {
+                    bool hasBeacon = beaconRawCache.find(it->first) != beaconRawCache.end();
+                    if (hasBeacon || elapsed >= PMKID_GRACE_MS + 3000U) {
+                        readyKey = it->first;
+                        readyItem = it->second;
+                        pendingPmkids.erase(it);
+                        found = true;
+                        break;
+                    }
+                }
+                ++it;
+            }
+            if (handshakeMutex) xSemaphoreGive(handshakeMutex);
+        }
+        if (!found) break;
+
+        FS &Fs = *activeFs;
+        if (!Fs.exists("/BrucePCAP")) { Fs.mkdir("/BrucePCAP"); }
+        if (!Fs.exists("/BrucePCAP/handshakes")) { Fs.mkdir("/BrucePCAP/handshakes"); }
+
+        String ssidLabel = String(readyItem.ssid);
+        if (ssidLabel.isEmpty()) {
+            auto ssidIt = beaconSsidCache.find(readyKey);
+            if (ssidIt != beaconSsidCache.end()) ssidLabel = sanitizeSsid(ssidIt->second.c_str());
+        }
+        String filePath = buildHandshakePath(readyItem.apAddr, ssidLabel.c_str());
+        registerHandshakeRecord(filePath);
+
+        File f = Fs.open(filePath, FILE_APPEND);
+        if (!f) continue;
+
+        if (f.size() == 0) {
+            writeHeader(f);
+            auto beaconIt = beaconRawCache.find(readyKey);
+            if (beaconIt != beaconRawCache.end() && beaconIt->second.len > 0) {
+                pcaprec_hdr_t bhdr;
+                bhdr.ts_sec = beaconIt->second.timestamp_sec;
+                bhdr.ts_usec = beaconIt->second.timestamp_usec;
+                bhdr.incl_len = beaconIt->second.len;
+                bhdr.orig_len = beaconIt->second.len;
+                f.write((const byte *)&bhdr, sizeof(pcaprec_hdr_t));
+                f.write(beaconIt->second.data, beaconIt->second.len);
+                registerHandshakeBeacon(readyKey);
+            }
+        }
+
+        pcaprec_hdr_t hdr;
+        hdr.ts_sec = readyItem.m1.timestamp_sec;
+        hdr.ts_usec = readyItem.m1.timestamp_usec;
+        hdr.incl_len = readyItem.m1.len;
+        hdr.orig_len = readyItem.m1.len;
+        f.write((const byte *)&hdr, sizeof(pcaprec_hdr_t));
+        f.write(readyItem.m1.data, readyItem.m1.len);
+        f.close();
+
+        if (!hasCompleteHandshake(readyKey)) { num_HS++; }
+        markHandshakeReady(readyKey);
+        Serial.printf("Saved PMKID %s\n", filePath.c_str());
+    }
+}
+
 static String sanitizeSsid(const char *ssid) {
     if (!ssid || ssid[0] == '\0') { return ""; }
     String sanitized = "";
@@ -680,31 +802,55 @@ static FrameInfo analyzeFrame(wifi_promiscuous_pkt_t *pkt) {
         info.eapolMsgNum = msg;
         // Update handshake tracker
         switch (msg) {
-            case 1: hsTracker.msg1 = true; break;
+            case 1:
+                hsTracker.msg1 = true;
+                if (wtHasEapolPmkid(pkt->payload, pkt->rx_ctrl.sig_len)) { hsTracker.pmkid = true; }
+                break;
             case 2: hsTracker.msg2 = true; break;
             case 3: hsTracker.msg3 = true; break;
             case 4: hsTracker.msg4 = true; break;
         }
     }
 
+    const bool isProbeResp = (frameType == 0x00 && frameSubType == 0x05);
     info.ssid = resolveSsidForFrame(info, pkt);
     if (info.isBeacon) {
         registerBeacon(info.apAddr);
         // UPDATE last-seen timestamp for this beacon
         beaconLastSeen[info.apKey] = (uint32_t)millis();
+    } else if (isProbeResp && beaconRawCache.find(info.apKey) == beaconRawCache.end()) {
+        String ssid = extractSsid(pkt);
+        if (!ssid.isEmpty()) { beaconSsidCache[info.apKey] = ssid; }
+        cacheBeaconFrame(info.apKey, pkt);
+    }
+    if ((info.isBeacon || isProbeResp) && memcmp(info.apAddr, targetBssid, 6) == 0) {
+        uint16_t copyLen = std::min<uint16_t>(pkt->rx_ctrl.sig_len, BEACON_BUF_SIZE);
+        portENTER_CRITICAL(&targetBeaconMux);
+        memcpy(targetBeaconCopy, pkt->payload, copyLen);
+        targetBeaconLen = copyLen;
+        portEXIT_CRITICAL(&targetBeaconMux);
     }
 
     // A data frame names its access point and the device on the other end, and
     // WPA2 leaves the header in the clear even when the payload is encrypted.
-    // Both directions count: addr2 for a frame sent to the access point,
-    // addr1 for one sent out by it. The station-to-station case (both flags set)
-    // has neither slot holding the AP, so its two addresses are both stations --
-    // still worth counting, which is why it goes through the same set.
+    // Decode ToDS/FromDS explicitly so uplink frames (where addr3 is a remote
+    // LAN DA != BSSID) still attribute the STA to its AP, and ignore multicast.
     if (frameType == 0x02) {
-        const uint8_t *a1 = frame + 4;
-        const uint8_t *a2 = frame + 10;
-        if (memcmp(a1, apAddr, 6) != 0) { noteStationForAp(info.apKey, a1); }
-        if (memcmp(a2, apAddr, 6) != 0) { noteStationForAp(info.apKey, a2); }
+        const bool toDS = (frameControl & 0x0100) != 0;
+        const bool fromDS = (frameControl & 0x0200) != 0;
+        const uint8_t *dataAp = nullptr;
+        const uint8_t *sta = nullptr;
+        if (toDS && !fromDS) {
+            dataAp = frame + 4;  // addr1 = BSSID
+            sta = frame + 10;    // addr2 = STA
+        } else if (!toDS && fromDS) {
+            dataAp = frame + 10; // addr2 = BSSID
+            sta = frame + 4;     // addr1 = STA
+        }
+        if (dataAp && sta && !(dataAp[0] & 0x01) && !(sta[0] & 0x01) &&
+            memcmp(dataAp, sta, 6) != 0) {
+            noteStationForAp(macToKey(dataAp), sta);
+        }
     }
 
     return info;
@@ -730,29 +876,104 @@ static void copyMac(uint8_t *dest, const uint8_t *src) { memcpy(dest, src, 6); }
 // A lower bound, not a census. A device that is associated and idle -- power
 // save, no traffic since the capture began -- may not appear until it has
 // something to send. It counts devices we heard, never devices that exist.
-static std::map<uint64_t, std::set<uint64_t>> apStations;
-// Bounded so a busy channel cannot grow this without limit on a 96 KB heap.
+// Fixed-size static table: noteStationForAp() runs in the Wi-Fi RX callback
+// inside portENTER_CRITICAL, so dynamic containers (std::map/std::set) must
+// never be allocated here.
+static constexpr size_t MAX_TRACKED_APS = 32;
 static constexpr size_t MAX_STATIONS_PER_AP = 24;
+struct ApStationBucket {
+    uint64_t apKey;
+    uint64_t stations[MAX_STATIONS_PER_AP];
+    uint8_t count;
+    bool used;
+};
+static ApStationBucket apStations[MAX_TRACKED_APS];
 static portMUX_TYPE apStationsMux = portMUX_INITIALIZER_UNLOCKED;
 
 void noteStationForAp(uint64_t apKey, const uint8_t *mac) {
+    if (!mac || (mac[0] & 0x01)) { return; } // ignore null / multicast / broadcast
+    const uint64_t staKey = macToKey(mac);
+    if (staKey == 0 || staKey == apKey) { return; }
+
     portENTER_CRITICAL(&apStationsMux);
-    auto &stations = apStations[apKey];
-    if (stations.size() < MAX_STATIONS_PER_AP) { stations.insert(macToKey(mac)); }
+    int slot = -1;
+    int freeSlot = -1;
+    for (size_t i = 0; i < MAX_TRACKED_APS; ++i) {
+        if (apStations[i].used && apStations[i].apKey == apKey) {
+            slot = (int)i;
+            break;
+        }
+        if (!apStations[i].used && freeSlot < 0) { freeSlot = (int)i; }
+    }
+    if (slot < 0 && freeSlot >= 0) {
+        slot = freeSlot;
+        apStations[slot].apKey = apKey;
+        apStations[slot].count = 0;
+        apStations[slot].used = true;
+    }
+    if (slot >= 0) {
+        ApStationBucket &bucket = apStations[slot];
+        bool seen = false;
+        for (uint8_t i = 0; i < bucket.count; ++i) {
+            if (bucket.stations[i] == staKey) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen && bucket.count < MAX_STATIONS_PER_AP) {
+            bucket.stations[bucket.count++] = staKey;
+        }
+    }
     portEXIT_CRITICAL(&apStationsMux);
 }
 
 uint8_t stationCountForAp(uint64_t apKey) {
+    uint8_t count = 0;
     portENTER_CRITICAL(&apStationsMux);
-    auto it = apStations.find(apKey);
-    uint8_t count = it == apStations.end() ? 0 : (uint8_t)it->second.size();
+    for (size_t i = 0; i < MAX_TRACKED_APS; ++i) {
+        if (apStations[i].used && apStations[i].apKey == apKey) {
+            count = apStations[i].count;
+            break;
+        }
+    }
     portEXIT_CRITICAL(&apStationsMux);
     return count;
 }
 
+size_t copyStationsForAp(uint64_t apKey, uint8_t outMacs[][6], size_t maxCount) {
+    if (!outMacs || maxCount == 0) return 0;
+    size_t copied = 0;
+    portENTER_CRITICAL(&apStationsMux);
+    for (size_t i = 0; i < MAX_TRACKED_APS; ++i) {
+        if (apStations[i].used && apStations[i].apKey == apKey) {
+            uint8_t n = apStations[i].count;
+            for (uint8_t j = 0; j < n && copied < maxCount; ++j) {
+                uint64_t k = apStations[i].stations[j];
+                outMacs[copied][0] = (uint8_t)((k >> 40) & 0xFF);
+                outMacs[copied][1] = (uint8_t)((k >> 32) & 0xFF);
+                outMacs[copied][2] = (uint8_t)((k >> 24) & 0xFF);
+                outMacs[copied][3] = (uint8_t)((k >> 16) & 0xFF);
+                outMacs[copied][4] = (uint8_t)((k >> 8) & 0xFF);
+                outMacs[copied][5] = (uint8_t)(k & 0xFF);
+                copied++;
+            }
+            break;
+        }
+    }
+    portEXIT_CRITICAL(&apStationsMux);
+    return copied;
+}
+
 void resetStationsForAp(uint64_t apKey) {
     portENTER_CRITICAL(&apStationsMux);
-    apStations.erase(apKey);
+    for (size_t i = 0; i < MAX_TRACKED_APS; ++i) {
+        if (apStations[i].used && apStations[i].apKey == apKey) {
+            apStations[i].used = false;
+            apStations[i].count = 0;
+            apStations[i].apKey = 0;
+            break;
+        }
+    }
     portEXIT_CRITICAL(&apStationsMux);
 }
 
@@ -915,12 +1136,13 @@ static void snifferWriterTask(void *param) {
     (void)param;
     SnifferQueueItem item;
     while (true) {
-        if (xQueueReceive(snifferQueue, &item, portMAX_DELAY) == pdTRUE) {
+        if (xQueueReceive(snifferQueue, &item, pdMS_TO_TICKS(250)) == pdTRUE) {
             if (item.saveRaw) { handleRawWrite(item); }
             if (item.saveHandshake) { handleHandshakeWrite(item); }
             if (item.saveDeauth) { handleDeauthWrite(item); }
             releasePacketCopy(item.packet);
         }
+        flushReadyPmkids();
     }
 }
 
@@ -972,10 +1194,15 @@ void sniffer_wait_for_flush(uint32_t timeoutMs) {
 void sniffer_reset_handshake_cache() {
     if (handshakeMutex && xSemaphoreTake(handshakeMutex, pdMS_TO_TICKS(100)) == pdTRUE) {
         SavedHS.clear();
+        pendingPmkids.clear();
         xSemaphoreGive(handshakeMutex);
     } else {
         SavedHS.clear();
+        pendingPmkids.clear();
     }
+    portENTER_CRITICAL(&targetBeaconMux);
+    targetBeaconLen = 0;
+    portEXIT_CRITICAL(&targetBeaconMux);
     resetHandshakeTracking();
     resetHandshakeBeaconCache();
     perApHandshakeTracker.clear();
@@ -1215,7 +1442,7 @@ static void sendDeauthNow() {
         }
     }
     if (deauth_sent) {
-        tft.setTextSize(1);
+        tft.setTextSize(FP);
         tft.setTextDatum(0);
         tft.drawString("Deauth sent.", DEAUTH_MSG_X, DEAUTH_MSG_Y);
         deauth_displayed = true;
@@ -1258,7 +1485,7 @@ void sniffer_setup() {
     SnifferMode startMode = sniffer_full_mode_available() ? SnifferMode::Full : SnifferMode::HandshakesOnly;
     sniffer_set_mode(startMode);
 
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
     tft.setCursor(10, BORDER_PAD_Y + FM * LH);
     tft.println("Sniffing Started");
@@ -1290,6 +1517,7 @@ void sniffer_setup() {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &wifi_config));
     ESP_ERROR_CHECK(esp_wifi_start());
+    wifiAllowFull24GHzBand();
     esp_wifi_set_promiscuous(true);
     esp_wifi_set_promiscuous_rx_cb(sniffer);
     wifi_second_chan_t secondCh = (wifi_second_chan_t)NULL;
@@ -1458,7 +1686,7 @@ void sniffer_setup() {
             tft.drawPixel(0, 0, 0);
             drawMainBorderWithTitle("pcap sniffer", clearScreen); // Clear Screen and redraw border
             clearScreen = false;
-            tft.setTextSize(BRUCE_FP);
+            tft.setTextSize(FP);
             tft.setTextColor(bruceConfig.priColor, bruceConfig.bgColor);
             String activeFile = "File: ";
             if (sniffer_get_mode() == SnifferMode::Full && rawCaptureEnabled()) {

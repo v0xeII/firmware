@@ -117,7 +117,7 @@ void wg_setup() {
 
     drawMainBorderWithTitle("WIREGUARD");
     printSubtitle("Connecting...");
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     padprintln("");
     padprintln("Syncing time...");
 
@@ -128,7 +128,7 @@ void wg_setup() {
 
     drawMainBorderWithTitle("WIREGUARD");
     printSubtitle("Connected");
-    tft.setTextSize(BRUCE_FP);
+    tft.setTextSize(FP);
     padprintln("");
     tft.setTextColor(TFT_GREEN, bruceConfig.bgColor);
     padprintln("Status: Connected");
