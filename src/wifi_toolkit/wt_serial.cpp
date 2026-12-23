@@ -6,6 +6,7 @@
 
 #include "wt_serial.h"
 #include "wt_finder.h"
+#include "wt_hunt.h"
 #include "wt_spectrum.h"
 #include "wifi_toolkit.h"
 
@@ -248,7 +249,7 @@ static uint32_t wtInfoCallback(cmd *c) {
     Serial.printf(" psram=%lu", (unsigned long)ESP.getFreePsram());
 #endif
     Serial.printf(
-        " flash=%lu bat=%d uptime=%lu fs_free=%lu api=2 caps=scan,clients,wep,capture,pmkid,find,spectrum,deauth,deauthap,caps build=%s %s\n",
+        " flash=%lu bat=%d uptime=%lu fs_free=%lu api=2 caps=scan,clients,wep,capture,pmkid,hunt,find,spectrum,deauth,deauthap,caps build=%s %s\n",
         (unsigned long)ESP.getFlashChipSize(), bat, uptime, fsFree, __DATE__, __TIME__);
     return 1;
 }
@@ -819,6 +820,14 @@ static uint32_t wtDeauthCallback(cmd *c) {
     return 1;
 }
 
+static uint32_t wtHuntCallback(cmd *c) {
+    Command cmd(c);
+    int secs = cmd.getArgument("secs").getValue().toInt();
+    if (secs < 5) secs = 60;
+    if (secs > 600) secs = 600;
+    return wtHuntRun((uint16_t)secs, true) ? 1 : 0;
+}
+
 void createWifiToolkitCommands(SimpleCLI *cli) {
     Command find = cli->addCommand("wtfind", wtFindCallback);
     find.addPosArg("mac");
@@ -850,4 +859,6 @@ void createWifiToolkitCommands(SimpleCLI *cli) {
     wep.addPosArg("secs", "30");
     cli->addCommand("wtinfo", wtInfoCallback);
     cli->addCommand("wtcaps", wtCapsCallback);
+    Command hunt = cli->addCommand("wthunt", wtHuntCallback);
+    hunt.addPosArg("secs", "60");
 }
