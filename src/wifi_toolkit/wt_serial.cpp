@@ -248,7 +248,7 @@ static uint32_t wtInfoCallback(cmd *c) {
     Serial.printf(" psram=%lu", (unsigned long)ESP.getFreePsram());
 #endif
     Serial.printf(
-        " flash=%lu bat=%d uptime=%lu fs_free=%lu api=2 caps=scan,clients,wep,capture,find,spectrum,deauth,deauthap,caps build=%s %s\n",
+        " flash=%lu bat=%d uptime=%lu fs_free=%lu api=2 caps=scan,clients,wep,capture,pmkid,find,spectrum,deauth,deauthap,caps build=%s %s\n",
         (unsigned long)ESP.getFlashChipSize(), bat, uptime, fsFree, __DATE__, __TIME__);
     return 1;
 }
